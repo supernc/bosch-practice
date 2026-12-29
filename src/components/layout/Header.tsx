@@ -1,27 +1,41 @@
 import { useLocation } from 'react-router-dom';
-import { CalendarDays, Zap } from 'lucide-react';
-import { getTodayStats } from '../../services/statsService';
-import { getField } from '../../services/storage';
+import { CalendarDays, Menu, Zap } from 'lucide-react';
+import useStats from '../../hooks/useStats';
 
 const pageTitles: Record<string, string> = {
-  '/': '学习仪表盘',
+  '/': '学习首页',
   '/exam': '随机自测',
   '/practice': '领域练习',
   '/random': '随机练习',
   '/wrong': '错题本',
   '/favorites': '收藏夹',
-  '/stats': '数据看板',
+  '/stats': '学习统计',
+  '/embodied': '具身智能',
+  '/practical': '实操验证',
+  '/resources': '资料与题源',
+  '/data': '数据管理',
+  '/settings': '学习设置',
 };
 
-export default function Header() {
+export default function Header({ openMenu }: { openMenu: () => void }) {
   const location = useLocation();
   const title = pageTitles[location.pathname] || '博世业务学习';
-  const todayStats = getTodayStats();
-  const streakDays = getField('streakDays');
+  const { todayStats, streakDays } = useStats();
 
   return (
-    <header className="h-16 bg-bg-secondary/80 backdrop-blur-md border-b border-white/5 flex items-center justify-between px-6 sticky top-0 z-40">
-      <h2 className="text-lg font-bold text-text-primary">{title}</h2>
+    <header className="h-16 bg-bg-secondary/80 backdrop-blur-md border-b border-white/5 flex items-center justify-between gap-2 px-3 sm:px-6 sticky top-0 z-40">
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          aria-label="打开导航"
+          aria-haspopup="dialog"
+          className="grid w-10 h-10 place-items-center md:hidden"
+          onClick={openMenu}
+        >
+          <Menu size={21} />
+        </button>
+        <span className="text-base font-semibold">{title}</span>
+      </div>
 
       <div className="flex items-center gap-4">
         {/* 今日做题 */}
@@ -34,7 +48,7 @@ export default function Header() {
 
         {/* 连续学习 */}
         {streakDays > 0 && (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-bg-card border border-white/5">
+          <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-bg-card border border-white/5">
             <CalendarDays size={14} className="text-primary-cyan" />
             <span className="text-xs text-text-secondary">
               连续 <span className="text-primary-cyan font-semibold">{streakDays}</span> 天

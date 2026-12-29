@@ -10,7 +10,7 @@ export function generateExam(): Question[] {
 // 计算考试得分
 export function calculateScore(
   questions: Question[],
-  answers: Record<string, string[]>
+  answers: Record<string, string[]>,
 ): {
   score: number;
   correctCount: number;
@@ -54,7 +54,7 @@ export function calculateScore(
 export function isAnswerCorrect(
   userAnswer: string[],
   correctAnswer: string[],
-  type: 'single' | 'multiple'
+  type: 'single' | 'multiple',
 ): boolean {
   if (type === 'single') {
     return userAnswer.length === 1 && userAnswer[0] === correctAnswer[0];
@@ -67,19 +67,15 @@ export function isAnswerCorrect(
 }
 
 // 多选题部分得分计算
-function getPartialScore(
-  userAnswer: string[],
-  correctAnswer: string[],
-  fullPoints: number
-): number {
-  if (userAnswer.length === 0) return 0;
+function getPartialScore(userAnswer: string[], correctAnswer: string[], fullPoints: number): number {
+  if (!userAnswer.length || new Set(userAnswer).size !== userAnswer.length) return 0;
 
   const correctSet = new Set(correctAnswer);
-  const hasWrong = userAnswer.some(a => !correctSet.has(a));
+  const hasWrong = userAnswer.some((a) => !correctSet.has(a));
   if (hasWrong) return 0; // 选了错误选项，0分
 
   // 选了部分正确选项，给半分
-  const correctSelected = userAnswer.filter(a => correctSet.has(a)).length;
+  const correctSelected = userAnswer.filter((a) => correctSet.has(a)).length;
   if (correctSelected > 0 && correctSelected < correctAnswer.length) {
     return fullPoints * 0.5;
   }
@@ -91,13 +87,14 @@ function getPartialScore(
 export function submitExam(
   questions: Question[],
   answers: Record<string, string[]>,
-  startTime: number
+  startTime: number,
 ): ExamRecord {
   const endTime = Date.now();
   const { score, correctCount, chapterScores } = calculateScore(questions, answers);
 
   const record: ExamRecord = {
-    id: `exam-${Date.now()}`,
+    id: `exam-${startTime}`,
+    questionIds: questions.map((q) => q.id),
     startTime,
     endTime,
     score,
@@ -108,7 +105,18 @@ export function submitExam(
     chapterScores,
   };
 
-  saveExamRecord(record);
+  saveExamRecord(
+    record,
+    questions
+      .filter((q) => answers[q.id]?.length)
+      .map((q) => ({
+        questionId: q.id,
+        userAnswer: answers[q.id],
+        timestamp: endTime,
+        mode: 'exam',
+        isCorrect: isAnswerCorrect(answers[q.id], q.answer, q.type),
+      })),
+  );
   return record;
 }
 

@@ -30,13 +30,14 @@ export default function OptionItem({
 
   const labelColors = {
     default: selected ? 'bg-primary text-white' : 'bg-white/10 text-text-secondary',
-    correct: 'bg-success text-white',
-    wrong: 'bg-danger text-white',
-    missed: 'bg-warning text-white',
+    correct: 'bg-success text-bg-primary',
+    wrong: 'bg-danger text-bg-primary',
+    missed: 'bg-warning text-bg-primary',
   };
 
   return (
     <button
+      aria-pressed={selected}
       onClick={onClick}
       disabled={disabled}
       className={twMerge(
@@ -57,11 +58,11 @@ export default function OptionItem({
 
       {/* Text */}
       <span className={twMerge(
-        'text-sm leading-relaxed pt-0.5 flex-1',
+        'text-[15px] leading-6 pt-0.5 flex-1',
         state === 'correct' ? 'text-success' :
         state === 'wrong' ? 'text-danger' :
         state === 'missed' ? 'text-warning' :
-        selected ? 'text-text-primary' : 'text-text-secondary group-hover:text-text-primary'
+        'text-text-primary'
       )}>
         {text}
       </span>

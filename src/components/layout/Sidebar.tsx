@@ -1,82 +1,88 @@
-import { useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
-  Home,
-  FileText,
   BookOpen,
-  Shuffle,
-  XCircle,
-  Star,
-  BarChart3,
+  CalendarCheck2,
   ChevronLeft,
   ChevronRight,
-  GraduationCap,
+  CircleX,
   Database,
-  Wrench,
+  Files,
+  Gauge,
+  GraduationCap,
+  Home,
+  Library,
+  Settings2,
+  Shuffle,
+  Star,
 } from 'lucide-react';
 
-const navItems = [
-  { path: '/', label: '首页', icon: Home },
-  { path: '/exam', label: '随机自测', icon: FileText },
-  { path: '/practice', label: '领域练习', icon: BookOpen },
-  { path: '/practical', label: '实操模拟题', icon: Wrench },
-  { path: '/random', label: '随机练习', icon: Shuffle },
-  { path: '/wrong', label: '错题本', icon: XCircle },
-  { path: '/favorites', label: '收藏夹', icon: Star },
-  { path: '/stats', label: '数据看板', icon: BarChart3 },
-  { path: '/data', label: '数据管理', icon: Database },
-];
+const links = [
+  ['/', '学习首页', Home],
+  ['/embodied', '具身智能', Library],
+  ['/practice', '领域练习', BookOpen],
+  ['/practical', '实操验证', Files],
+  ['/random', '随机练习', Shuffle],
+  ['/exam', '随机自测', CalendarCheck2],
+  ['/wrong', '错题本', CircleX],
+  ['/favorites', '收藏夹', Star],
+  ['/stats', '学习统计', Gauge],
+  ['/data', '数据管理', Database],
+  ['/settings', '学习设置', Settings2],
+] as const;
 
-export default function Sidebar() {
-  const [collapsed, setCollapsed] = useState(false);
-
+export default function Sidebar({
+  collapsed,
+  onToggle,
+  mobile = false,
+}: {
+  collapsed: boolean;
+  onToggle: () => void;
+  mobile?: boolean;
+}) {
   return (
-    <aside
-      className={`fixed left-0 top-0 h-full bg-bg-secondary border-r border-white/5 transition-all duration-300 z-50 flex flex-col ${
-        collapsed ? 'w-[68px]' : 'w-[240px]'
-      }`}
-    >
-      {/* Logo */}
-      <div className="flex items-center gap-3 px-4 h-16 border-b border-white/5">
-        <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-primary to-primary-cyan flex items-center justify-center flex-shrink-0">
-          <GraduationCap size={20} className="text-white" />
-        </div>
+    <aside className={`side-nav ${mobile ? 'drawer' : collapsed ? 'mini' : ''}`}>
+      <div className="nav-brand">
+        <GraduationCap size={26} className="shrink-0 text-primary-light" />
         {!collapsed && (
-          <div className="animate-fade-in">
-            <h1 className="text-sm font-bold text-text-primary">博世业务学习</h1>
-            <p className="text-[10px] text-text-secondary">汽车业务方向刷题</p>
+          <div>
+            <strong>博世业务学习</strong>
+            <small>汽车与机器人</small>
           </div>
         )}
       </div>
-
-      {/* Navigation */}
-      <nav className="flex-1 py-4 px-2 space-y-1 overflow-y-auto">
-        {navItems.map(({ path, label, icon: Icon }) => (
+      <nav aria-label="学习导航">
+        {links.map(([path, label, Icon]) => (
           <NavLink
             key={path}
             to={path}
             end={path === '/'}
-            className={({ isActive }) =>
-              `flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-200 group ${
-                isActive
-                  ? 'bg-primary/15 text-primary-light border border-primary/20'
-                  : 'text-text-secondary hover:text-text-primary hover:bg-white/5'
-              } ${collapsed ? 'justify-center' : ''}`
-            }
+            aria-label={label}
+            title={label}
+            onClick={mobile ? onToggle : undefined}
+            className={({ isActive }) => (isActive ? 'active' : '')}
           >
-            <Icon size={20} className="flex-shrink-0 group-hover:scale-110 transition-transform" />
-            {!collapsed && <span className="text-sm font-medium">{label}</span>}
+            <Icon size={19} strokeWidth={1.8} />
+            {!collapsed && label}
           </NavLink>
         ))}
       </nav>
-
-      {/* Collapse Toggle */}
-      <button
-        onClick={() => setCollapsed(!collapsed)}
-        className="flex items-center justify-center h-12 border-t border-white/5 text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
-      >
-        {collapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
-      </button>
+      {!mobile && (
+        <button
+          className="collapse-nav"
+          onClick={onToggle}
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? '展开导航' : '收起导航'}
+        >
+          {collapsed ? (
+            <ChevronRight size={18} />
+          ) : (
+            <>
+              <ChevronLeft size={18} />
+              收起导航
+            </>
+          )}
+        </button>
+      )}
     </aside>
   );
 }

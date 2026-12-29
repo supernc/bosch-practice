@@ -1,428 +1,421 @@
-import { StorageData } from '../types';
+import { persistent, tabStore } from './browserStore';
+import { AnswerRecord, ExamRecord, StorageData } from '../types';
+import { rawQuestions } from '../data/bank';
+import { findUnit } from '../data/units';
+import { localDateKey } from './date';
 
-const STORAGE_KEY = 'tccp-practice-data';
-const CURRENT_VERSION = 1;
-
-// 默认存储数据
-const defaultData: StorageData = {
+export const DATA_CHANGED_EVENT = 'bosch-data-changed';
+export const STORAGE_KEY = 'bosch-practice-data';
+const byId = new Map(rawQuestions.map((q) => [q.id, q]));
+const known = (id: string) => byId.has(id);
+const unique = <T>(items: T[]) => [...new Set(items)];
+const empty = (): StorageData => ({
+  version: 2,
   answerRecords: [],
   wrongQuestions: [],
   favorites: [],
   examHistory: [],
   dailyStats: {},
+  completedUnits: [],
+  notes: {},
+  unitNotes: {},
+  deletedQuestions: [],
   lastStudyDate: '',
   streakDays: 0,
-  version: CURRENT_VERSION,
-};
-
-// 获取完整存储数据
-function getData(): StorageData {
-  const raw = localStorage.getItem(STORAGE_KEY);
-  if (!raw) return { ...defaultData };
-  const parsed = JSON.parse(raw) as StorageData;
-  // 版本迁移
-  if (!parsed.version || parsed.version < CURRENT_VERSION) {
-    return migrateData(parsed);
+});
+const isObject = (t: unknown): t is Record<string, unknown> =>
+  !!t && typeof t === 'object' && !Array.isArray(t);
+function validAnswer(record: AnswerRecord) {
+  const item = byId.get(record?.questionId);
+  return (
+    !!item &&
+    Number.isFinite(record.timestamp) &&
+    Number.isFinite(new Date(record.timestamp).getTime()) &&
+    typeof record.isCorrect === 'boolean' &&
+    ['random', 'practice', 'exam'].includes(record.mode) &&
+    Array.isArray(record.userAnswer) &&
+    record.userAnswer.length > 0 &&
+    record.userAnswer.every((k) => item.options.some((o) => o.label === k))
+  );
+}
+function validExam(e: ExamRecord) {
+  if (
+    !e ||
+    typeof e.id !== 'string' ||
+    !Number.isFinite(e.startTime) ||
+    !Number.isFinite(e.endTime) ||
+    !Number.isFinite(e.score) ||
+    !Number.isSafeInteger(e.totalQuestions) ||
+    e.totalQuestions < 1 ||
+    !Number.isSafeInteger(e.correctCount) ||
+    !isObject(e.answers) ||
+    !isObject(e.chapterScores)
+  )
+    return false;
+  const ids = e.questionIds || Object.keys(e.answers);
+  return (
+    Array.isArray(ids) &&
+    !!ids.length &&
+    ids.every(known) &&
+    (!e.questionIds ||
+      (e.questionIds.length === e.totalQuestions && unique(e.questionIds).length === e.totalQuestions)) &&
+    Object.entries(e.answers).every(
+      ([id, a]) =>
+        known(id) && Array.isArray(a) && a.every((k) => byId.get(id)!.options.some((o) => o.label === k)),
+    )
+  );
+}
+function addDay(d: StorageData, r: AnswerRecord) {
+  const key = localDateKey(new Date(r.timestamp));
+  const day = (d.dailyStats[key] ??= { answered: 0, correct: 0 });
+  day.answered++;
+  if (r.isCorrect) day.correct++;
+}
+function streak(d: StorageData) {
+  const dates = Object.keys(d.dailyStats)
+    .filter((k) => d.dailyStats[k].answered)
+    .sort();
+  d.lastStudyDate = dates[dates.length - 1] || '';
+  let count = 0;
+  if (d.lastStudyDate) {
+    const cursor = new Date(d.lastStudyDate + 'T12:00:00');
+    while (d.dailyStats[localDateKey(cursor)]?.answered) {
+      count++;
+      cursor.setDate(cursor.getDate() - 1);
+    }
   }
-  return parsed;
+  d.streakDays = count;
+}
+function compact(d: StorageData) {
+  const visible = (id: string) => known(id) && !d.deletedQuestions.includes(id);
+  d.wrongQuestions = unique(d.wrongQuestions.filter(visible));
+  d.favorites = unique(d.favorites.filter(visible));
+  d.answerRecords = [...new Map(d.answerRecords.map((r) => [r.questionId + '_' + r.timestamp, r])).values()]
+    .sort((a, b) => a.timestamp - b.timestamp)
+    .slice(-5000);
+  d.examHistory = [...new Map(d.examHistory.map((e) => [e.id, e])).values()].sort(
+    (a, b) => a.startTime - b.startTime,
+  );
+  streak(d);
+  return d;
 }
 
-// 保存完整存储数据
-function setData(data: StorageData): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+function parseBackup(raw: unknown, shared = false): StorageData {
+  if (!isObject(raw)) throw Error('数据格式不完整');
+  const app = isObject(raw._meta) ? raw._meta.app : undefined;
+  if (app && app !== 'bosch-practice' && app !== 'tccp-practice') throw Error('这份备份来自其他学习站');
+  const source = isObject(raw.data) ? raw.data : raw;
+  const legacy = shared || app === 'tccp-practice';
+  const d = empty();
+  function reject() {
+    throw Error('题号或记录格式不正确，未改变本机数据');
+  }
+  const strings = (list: unknown, valid: (id: string) => boolean) => {
+    if (!Array.isArray(list)) throw Error('备份缺少所需的列表');
+    if (!legacy && list.some((id) => typeof id !== 'string' || !valid(id))) reject();
+    return unique(list.filter((id) => typeof id === 'string' && valid(id)) as string[]);
+  };
+  const notes = (value: unknown, valid: (id: string) => boolean) => {
+    if (!isObject(value)) throw Error('笔记应为按编号存储的文本');
+    const entries = Object.entries(value);
+    if (!legacy && entries.some(([id, n]) => !valid(id) || typeof n !== 'string')) reject();
+    return Object.fromEntries(entries.filter(([id, n]) => valid(id) && typeof n === 'string')) as Record<
+      string,
+      string
+    >;
+  };
+  if (!Array.isArray(source.answerRecords) || !Array.isArray(source.examHistory ?? []))
+    throw Error('答题记录不完整');
+  d.wrongQuestions = strings(source.wrongQuestions, known);
+  d.favorites = strings(source.favorites, known);
+  d.deletedQuestions = strings(raw.deletedQuestions ?? source.deletedQuestions ?? [], known);
+  d.notes = notes(raw.notes ?? source.notes ?? {}, known);
+  const records = source.answerRecords as AnswerRecord[];
+  const exams = (source.examHistory || []) as ExamRecord[];
+  if (!legacy && (!records.every(validAnswer) || !exams.every(validExam))) reject();
+  d.answerRecords = records.filter(validAnswer);
+  d.examHistory = exams.filter(validExam);
+  if (!legacy) {
+    d.completedUnits = strings(source.completedUnits ?? [], (id) => !!findUnit(id));
+    d.unitNotes = notes(source.unitNotes ?? {}, (id) => !!findUnit(id));
+    if (typeof source.lastUnit === 'string' && findUnit(source.lastUnit)) d.lastUnit = source.lastUnit;
+    if (typeof source.autoAdvanceOnCorrect === 'boolean')
+      d.autoAdvanceOnCorrect = source.autoAdvanceOnCorrect;
+    if (
+      typeof source.dailyGoal === 'number' &&
+      Number.isInteger(source.dailyGoal) &&
+      source.dailyGoal >= 5 &&
+      source.dailyGoal <= 100
+    )
+      d.dailyGoal = source.dailyGoal;
+  }
+  // Legacy daily totals used the same key as the architect site. Reconstruct only our accepted answers.
+  if (!legacy && source.dailyStats !== undefined) {
+    if (!isObject(source.dailyStats)) throw Error('每日统计格式不正确');
+    for (const [key, entry] of Object.entries(source.dailyStats)) {
+      const row = entry as { answered: number; correct: number };
+      if (
+        !/^\d{4}-\d\d-\d\d$/.test(key) ||
+        !row ||
+        !Number.isSafeInteger(row.correct) ||
+        !Number.isSafeInteger(row.answered) ||
+        row.correct < 0 ||
+        row.answered < row.correct
+      )
+        reject();
+      d.dailyStats[key] = { answered: row.answered, correct: row.correct };
+    }
+  }
+  compact(d);
+  if (!Object.keys(d.dailyStats).length) d.answerRecords.forEach((r) => addDay(d, r));
+  if (
+    legacy &&
+    !shared &&
+    ![
+      d.answerRecords,
+      d.wrongQuestions,
+      d.favorites,
+      d.examHistory,
+      d.deletedQuestions,
+      Object.keys(d.notes),
+    ].some((s) => s.length)
+  )
+    throw Error('未找到可识别的博世题号，未合并其他站点的记录');
+  streak(d);
+  return d;
 }
 
-// 版本迁移
-function migrateData(data: StorageData): StorageData {
-  const migrated = { ...defaultData, ...data, version: CURRENT_VERSION };
-  setData(migrated);
-  return migrated;
+function readLegacy(key: string, fallback: unknown) {
+  try {
+    return JSON.parse(persistent.getItem(key) || 'null') ?? fallback;
+  } catch {
+    return fallback;
+  }
 }
-
-// 获取指定字段
+function getData(): StorageData {
+  const raw = persistent.getItem(STORAGE_KEY);
+  if (raw !== null) {
+    try {
+      const d = JSON.parse(raw);
+      if (
+        !d ||
+        ![
+          d.answerRecords,
+          d.examHistory,
+          d.completedUnits,
+          d.deletedQuestions,
+          d.favorites,
+          d.wrongQuestions,
+        ].every(Array.isArray) ||
+        !isObject(d.notes) ||
+        !isObject(d.unitNotes) ||
+        !isObject(d.dailyStats) ||
+        d.answerRecords.some((r: AnswerRecord) => !r || !Number.isFinite(r.timestamp)) ||
+        d.examHistory.some((e: ExamRecord) => !e || !e.answers || !Number.isFinite(e.startTime))
+      )
+        throw Error();
+      return d;
+    } catch {
+      persistent.damaged(STORAGE_KEY);
+      return empty();
+    }
+  }
+  // The former keys may belong to other apps on the same origin. Never modify them.
+  const old = readLegacy('tccp-practice-data', {});
+  const legacy = empty();
+  if (isObject(old)) {
+    for (const k of ['answerRecords', 'examHistory', 'wrongQuestions', 'favorites'] as const) {
+      if (Array.isArray(old[k])) Object.assign(legacy, { [k]: old[k] });
+    }
+  }
+  const notes = readLegacy('tccp-question-notes', {});
+  const deleted = readLegacy('bosch-deleted-questions', []);
+  const d = parseBackup(
+    {
+      data: legacy,
+      notes: isObject(notes) ? notes : {},
+      deletedQuestions: Array.isArray(deleted) ? deleted : [],
+    },
+    true,
+  );
+  persistent.setItem(STORAGE_KEY, JSON.stringify(d));
+  return d;
+}
+function setData(d: StorageData) {
+  persistent.setItem(STORAGE_KEY, JSON.stringify(d));
+  window.dispatchEvent(new Event(DATA_CHANGED_EVENT));
+}
 export function getField<K extends keyof StorageData>(key: K): StorageData[K] {
   return getData()[key];
 }
-
-// 更新指定字段
-export function setField<K extends keyof StorageData>(key: K, value: StorageData[K]): void {
-  const data = getData();
-  data[key] = value;
-  setData(data);
+export function setField<K extends keyof StorageData>(key: K, value: StorageData[K]) {
+  const d = getData();
+  d[key] = value;
+  setData(d);
 }
-
-// 获取错题集合
-export function getWrongQuestions(): Set<string> {
-  return new Set(getField('wrongQuestions'));
-}
-
-// 添加错题
-export function addWrongQuestion(questionId: string): void {
-  const wrongs = getField('wrongQuestions');
-  if (!wrongs.includes(questionId)) {
-    setField('wrongQuestions', [...wrongs, questionId]);
-  }
-}
-
-// 移除错题（做对后自动移除）
-export function removeWrongQuestion(questionId: string): void {
-  const wrongs = getField('wrongQuestions');
-  setField('wrongQuestions', wrongs.filter(id => id !== questionId));
-}
-
-// 获取收藏集合
-export function getFavorites(): Set<string> {
-  return new Set(getField('favorites'));
-}
-
-// 切换收藏状态
-export function toggleFavorite(questionId: string): boolean {
-  const favs = getField('favorites');
-  const index = favs.indexOf(questionId);
-  if (index === -1) {
-    setField('favorites', [...favs, questionId]);
-    return true;
-  } else {
-    setField('favorites', favs.filter(id => id !== questionId));
-    return false;
-  }
-}
-
-// 获取考试历史
-export function getExamHistory() {
-  return getField('examHistory');
-}
-
-// 保存考试记录
-export function saveExamRecord(record: StorageData['examHistory'][0]): void {
-  const history = getField('examHistory');
-  setField('examHistory', [...history, record]);
-}
-
-// 记录今日答题
-export function recordDailyAnswer(isCorrect: boolean): void {
-  const today = new Date().toISOString().split('T')[0];
-  const dailyStats = getField('dailyStats');
-  if (!dailyStats[today]) {
-    dailyStats[today] = { answered: 0, correct: 0 };
-  }
-  dailyStats[today].answered += 1;
-  if (isCorrect) {
-    dailyStats[today].correct += 1;
-  }
-  setField('dailyStats', dailyStats);
-  updateStreak(today);
-}
-
-// 更新连续打卡天数
-function updateStreak(today: string): void {
-  const lastDate = getField('lastStudyDate');
-  if (lastDate === today) return;
-
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayStr = yesterday.toISOString().split('T')[0];
-
-  if (lastDate === yesterdayStr) {
-    setField('streakDays', getField('streakDays') + 1);
-  } else if (lastDate !== today) {
-    setField('streakDays', 1);
-  }
-  setField('lastStudyDate', today);
-}
-
-// 保存答题记录
-export function saveAnswerRecord(record: StorageData['answerRecords'][0]): void {
-  const records = getField('answerRecords');
-  records.push(record);
-  // 最多保留最近 5000 条
-  if (records.length > 5000) {
-    records.splice(0, records.length - 5000);
-  }
-  setField('answerRecords', records);
-}
-
-// 获取所有答题记录
-export function getAnswerRecords() {
-  return getField('answerRecords');
-}
-
-// 清除所有数据
-export function clearAllData(): void {
-  localStorage.removeItem(STORAGE_KEY);
-}
-
-// ======= 备注功能 =======
-const NOTES_KEY = 'tccp-question-notes';
-
-export function getNotes(): Record<string, string> {
-  const raw = localStorage.getItem(NOTES_KEY);
-  return raw ? JSON.parse(raw) : {};
-}
-
-export function getNote(questionId: string): string {
-  return getNotes()[questionId] || '';
-}
-
-export function saveNote(questionId: string, note: string): void {
+export const getNotes = () => getField('notes');
+export const getNote = (id: string) => getNotes()[id] || '';
+export function saveNote(id: string, note: string) {
+  if (!known(id)) return;
   const notes = getNotes();
-  if (note.trim()) {
-    notes[questionId] = note.trim();
-  } else {
-    delete notes[questionId];
+  if (note.trim()) notes[id] = note;
+  else delete notes[id];
+  setField('notes', notes);
+}
+export const getWrongQuestions = () => new Set(getField('wrongQuestions'));
+export const getFavorites = () => new Set(getField('favorites'));
+export function removeWrongQuestion(id: string) {
+  setField(
+    'wrongQuestions',
+    getField('wrongQuestions').filter((k) => k !== id),
+  );
+}
+export function toggleFavorite(id: string) {
+  const fav = getFavorites();
+  if (fav.has(id)) fav.delete(id);
+  else if (known(id) && !getDeletedQuestions().has(id)) fav.add(id);
+  setField('favorites', [...fav]);
+  return fav.has(id);
+}
+export const getAnswerRecords = () => getField('answerRecords');
+export const getExamHistory = () => getField('examHistory');
+function append(d: StorageData, records: AnswerRecord[]) {
+  const mistakes = new Set(d.wrongQuestions);
+  for (const r of records) {
+    if (!validAnswer(r) || d.deletedQuestions.includes(r.questionId)) continue;
+    addDay(d, r);
+    if (!r.isCorrect) mistakes.add(r.questionId);
+    d.answerRecords.push(r);
   }
-  localStorage.setItem(NOTES_KEY, JSON.stringify(notes));
+  d.wrongQuestions = [...mistakes];
+  d.answerRecords = d.answerRecords.slice(-5000);
+  streak(d);
 }
-
-// ======= 题目删除（用户在题库中隐藏不需要的题目） =======
-const DELETED_KEY = 'bosch-deleted-questions';
-const deletedListeners = new Set<() => void>();
-
-export function getDeletedQuestions(): Set<string> {
-  try {
-    const raw = localStorage.getItem(DELETED_KEY);
-    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
-  } catch {
-    return new Set();
-  }
+export function recordAnswerResult(r: AnswerRecord) {
+  const d = getData();
+  append(d, [r]);
+  setData(d);
 }
-
-function setDeletedQuestions(ids: Set<string>): void {
-  localStorage.setItem(DELETED_KEY, JSON.stringify([...ids]));
-  deletedListeners.forEach(fn => fn());
+export function saveExamRecord(exam: ExamRecord, records: AnswerRecord[]) {
+  const d = getData();
+  if (d.examHistory.some((e) => e.id === exam.id)) return;
+  d.examHistory.push(exam);
+  append(d, records);
+  setData(d);
 }
-
-// 删除题目：从题库隐藏，同时移出错题本与收藏夹
-export function deleteQuestion(questionId: string): void {
-  const ids = getDeletedQuestions();
-  ids.add(questionId);
-  const data = getData();
-  data.wrongQuestions = data.wrongQuestions.filter(id => id !== questionId);
-  data.favorites = data.favorites.filter(id => id !== questionId);
-  setData(data);
-  setDeletedQuestions(ids);
+export const getDeletedQuestions = () => new Set(getField('deletedQuestions'));
+export function deleteQuestion(id: string) {
+  if (!known(id)) return;
+  const d = getData();
+  d.deletedQuestions = unique([...d.deletedQuestions, id]);
+  setData(compact(d));
 }
-
-export function restoreQuestion(questionId: string): void {
-  const ids = getDeletedQuestions();
-  ids.delete(questionId);
-  setDeletedQuestions(ids);
+export function restoreQuestion(id: string) {
+  setField(
+    'deletedQuestions',
+    getField('deletedQuestions').filter((k) => k !== id),
+  );
 }
-
-export function restoreAllQuestions(): void {
-  setDeletedQuestions(new Set());
+export function restoreAllQuestions() {
+  setField('deletedQuestions', []);
 }
-
-export function subscribeDeleted(fn: () => void): () => void {
-  deletedListeners.add(fn);
-  return () => { deletedListeners.delete(fn); };
+function clearSessions() {
+  persistent.removeItem('bosch-study-rounds');
+  tabStore.removeItem('bosch-random-session');
+  tabStore.removeItem('bosch-exam-state');
 }
-
-// ======= 导出/导入功能 =======
-
-// 导出所有数据为 JSON 字符串
-export function exportData(): string {
-  const data = getData();
-  const exportPayload = {
-    _meta: {
-      app: 'tccp-practice',
-      exportTime: new Date().toISOString(),
-      version: CURRENT_VERSION,
-    },
-    data,
-    deletedQuestions: [...getDeletedQuestions()],
-  };
-  return JSON.stringify(exportPayload, null, 2);
+export function clearAllData() {
+  clearSessions();
+  // The empty record prevents a future reload from importing the old shared keys a second time.
+  setData(empty());
 }
-
-// 下载数据为 JSON 文件
-export function downloadData(): void {
-  const json = exportData();
-  const blob = new Blob([json], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  a.href = url;
-  a.download = `tccp-backup-${timestamp}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
+export function exportData() {
+  const d = getData();
+  return JSON.stringify(
+    { _meta: { app: 'bosch-practice', version: 2, exportTime: new Date().toISOString() }, data: d },
+    null,
+    2,
+  );
 }
-
-// 导入数据（带智能合并去重）
+export function downloadData() {
+  const url = URL.createObjectURL(new Blob([exportData()], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'bosch-backup-' + localDateKey() + '.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+type CountKey = 'answerRecords' | 'wrongQuestions' | 'favorites' | 'examHistory' | 'dailyStats';
 export interface ImportResult {
   success: boolean;
   message: string;
-  stats?: {
-    answerRecords: { before: number; imported: number; after: number };
-    wrongQuestions: { before: number; imported: number; after: number };
-    favorites: { before: number; imported: number; after: number };
-    examHistory: { before: number; imported: number; after: number };
-    dailyStats: { before: number; imported: number; after: number };
+  stats?: Record<CountKey, { before: number; imported: number; after: number }>;
+}
+function sizes(d: StorageData) {
+  return {
+    answerRecords: d.answerRecords.length,
+    wrongQuestions: d.wrongQuestions.length,
+    favorites: d.favorites.length,
+    examHistory: d.examHistory.length,
+    dailyStats: Object.keys(d.dailyStats).length,
   };
 }
-
-export function importData(jsonStr: string, mode: 'merge' | 'overwrite' = 'merge'): ImportResult {
+export function importData(json: string, mode: 'merge' | 'overwrite' = 'merge'): ImportResult {
   try {
-    const parsed = JSON.parse(jsonStr);
-
-    // 支持两种格式：带 _meta 的导出格式 和 直接的 StorageData 格式
-    let importedData: StorageData;
-    if (parsed._meta && parsed.data) {
-      importedData = parsed.data as StorageData;
-    } else if (parsed.answerRecords !== undefined) {
-      importedData = parsed as StorageData;
-    } else {
-      return { success: false, message: '无法识别的数据格式，请确认是博世业务学习导出的文件' };
+    const incoming = parseBackup(JSON.parse(json));
+    const current = getData(),
+      before = sizes(current),
+      imported = sizes(incoming);
+    let out = incoming;
+    if (mode === 'merge') {
+      out = compact({
+        ...incoming,
+        ...current,
+        notes: { ...incoming.notes, ...current.notes },
+        unitNotes: { ...incoming.unitNotes, ...current.unitNotes },
+        completedUnits: unique([...current.completedUnits, ...incoming.completedUnits]),
+        answerRecords: [...incoming.answerRecords, ...current.answerRecords],
+        examHistory: [...incoming.examHistory, ...current.examHistory],
+        deletedQuestions: unique([...current.deletedQuestions, ...incoming.deletedQuestions]),
+        favorites: unique([...current.favorites, ...incoming.favorites]),
+        wrongQuestions: unique([...current.wrongQuestions, ...incoming.wrongQuestions]),
+      });
+      out.dailyStats = {};
+      out.answerRecords.forEach((r) => addDay(out, r));
+      for (const d of [current, incoming])
+        for (const [key, row] of Object.entries(d.dailyStats)) {
+          const saved = out.dailyStats[key];
+          if (!saved || row.answered > saved.answered) out.dailyStats[key] = row;
+        }
+      streak(out);
     }
-
-    // 验证必要字段
-    if (!Array.isArray(importedData.answerRecords) ||
-        !Array.isArray(importedData.wrongQuestions) ||
-        !Array.isArray(importedData.favorites)) {
-      return { success: false, message: '数据格式不完整，缺少必要字段' };
-    }
-
-    // 同步「已删除题目」（合并模式取并集，覆盖模式直接替换）
-    if (Array.isArray(parsed.deletedQuestions)) {
-      const incoming = parsed.deletedQuestions as string[];
-      setDeletedQuestions(
-        mode === 'overwrite' ? new Set(incoming) : new Set([...getDeletedQuestions(), ...incoming])
-      );
-    }
-
-    if (mode === 'overwrite') {
-      // 直接覆盖
-      const migrated = { ...defaultData, ...importedData, version: CURRENT_VERSION };
-      setData(migrated);
-      return {
-        success: true,
-        message: '数据已完全覆盖导入',
-        stats: {
-          answerRecords: { before: 0, imported: migrated.answerRecords.length, after: migrated.answerRecords.length },
-          wrongQuestions: { before: 0, imported: migrated.wrongQuestions.length, after: migrated.wrongQuestions.length },
-          favorites: { before: 0, imported: migrated.favorites.length, after: migrated.favorites.length },
-          examHistory: { before: 0, imported: migrated.examHistory.length, after: migrated.examHistory.length },
-          dailyStats: { before: 0, imported: Object.keys(migrated.dailyStats).length, after: Object.keys(migrated.dailyStats).length },
-        },
-      };
-    }
-
-    // 合并模式（默认）：智能去重
-    const current = getData();
-    const stats = {
-      answerRecords: { before: current.answerRecords.length, imported: importedData.answerRecords.length, after: 0 },
-      wrongQuestions: { before: current.wrongQuestions.length, imported: importedData.wrongQuestions.length, after: 0 },
-      favorites: { before: current.favorites.length, imported: importedData.favorites.length, after: 0 },
-      examHistory: { before: current.examHistory.length, imported: importedData.examHistory.length, after: 0 },
-      dailyStats: { before: Object.keys(current.dailyStats).length, imported: Object.keys(importedData.dailyStats || {}).length, after: 0 },
-    };
-
-    // 1. 合并答题记录（按 questionId + timestamp 去重）
-    const existingRecordKeys = new Set(
-      current.answerRecords.map(r => `${r.questionId}_${r.timestamp}`)
-    );
-    const newRecords = (importedData.answerRecords || []).filter(
-      r => !existingRecordKeys.has(`${r.questionId}_${r.timestamp}`)
-    );
-    current.answerRecords = [...current.answerRecords, ...newRecords];
-    // 按时间排序并限制 5000 条
-    current.answerRecords.sort((a, b) => a.timestamp - b.timestamp);
-    if (current.answerRecords.length > 5000) {
-      current.answerRecords = current.answerRecords.slice(-5000);
-    }
-    stats.answerRecords.after = current.answerRecords.length;
-
-    // 2. 合并错题（Set 去重）
-    const wrongSet = new Set([...current.wrongQuestions, ...(importedData.wrongQuestions || [])]);
-    current.wrongQuestions = [...wrongSet];
-    stats.wrongQuestions.after = current.wrongQuestions.length;
-
-    // 3. 合并收藏（Set 去重）
-    const favSet = new Set([...current.favorites, ...(importedData.favorites || [])]);
-    current.favorites = [...favSet];
-    stats.favorites.after = current.favorites.length;
-
-    // 4. 合并考试历史（按 id 去重）
-    const existingExamIds = new Set(current.examHistory.map(e => e.id));
-    const newExams = (importedData.examHistory || []).filter(e => !existingExamIds.has(e.id));
-    current.examHistory = [...current.examHistory, ...newExams];
-    current.examHistory.sort((a, b) => a.startTime - b.startTime);
-    stats.examHistory.after = current.examHistory.length;
-
-    // 5. 合并每日统计（相同日期取较大值）
-    const importedDaily = importedData.dailyStats || {};
-    for (const [date, importedStat] of Object.entries(importedDaily)) {
-      if (!current.dailyStats[date]) {
-        current.dailyStats[date] = importedStat;
-      } else {
-        current.dailyStats[date] = {
-          answered: Math.max(current.dailyStats[date].answered, importedStat.answered),
-          correct: Math.max(current.dailyStats[date].correct, importedStat.correct),
-        };
-      }
-    }
-    stats.dailyStats.after = Object.keys(current.dailyStats).length;
-
-    // 6. 连续打卡和最近学习日期：取较新的
-    if (importedData.lastStudyDate && importedData.lastStudyDate > current.lastStudyDate) {
-      current.lastStudyDate = importedData.lastStudyDate;
-    }
-    current.streakDays = Math.max(current.streakDays, importedData.streakDays || 0);
-
-    current.version = CURRENT_VERSION;
-    setData(current);
-
-    const totalNew = (stats.answerRecords.after - stats.answerRecords.before) +
-                     (stats.wrongQuestions.after - stats.wrongQuestions.before) +
-                     (stats.favorites.after - stats.favorites.before) +
-                     (stats.examHistory.after - stats.examHistory.before);
-
+    setData(out);
+    if (mode === 'overwrite') clearSessions();
+    const after = sizes(out);
+    const stats = {} as NonNullable<ImportResult['stats']>;
+    for (const key of Object.keys(after) as CountKey[])
+      stats[key] = { before: before[key], imported: imported[key], after: after[key] };
     return {
       success: true,
-      message: totalNew > 0
-        ? `合并完成，新增 ${totalNew} 条数据（已自动去重）`
-        : '合并完成，所有数据已存在（无新增）',
+      message: mode === 'merge' ? '合并完成，已按题号和时间去重，保留本机同题备注。' : '已用备份恢复。',
       stats,
     };
-  } catch {
-    return { success: false, message: '文件解析失败，请确认是有效的 JSON 文件' };
+  } catch (error) {
+    return {
+      success: false,
+      message: error instanceof SyntaxError ? '文件格式不正确，未导入。' : String((error as Error).message),
+    };
   }
 }
-
-// 获取当前数据概要（用于展示）
 export function getDataSummary() {
-  const data = getData();
+  const d = getData();
   return {
-    answerRecords: data.answerRecords.length,
-    wrongQuestions: data.wrongQuestions.length,
-    favorites: data.favorites.length,
-    examHistory: data.examHistory.length,
-    dailyStats: Object.keys(data.dailyStats).length,
-    lastStudyDate: data.lastStudyDate,
-    streakDays: data.streakDays,
+    ...sizes(d),
+    notes: Object.keys(d.notes).length,
+    unitNotes: Object.keys(d.unitNotes).length,
+    completedUnits: d.completedUnits.length,
+    lastStudyDate: d.lastStudyDate,
+    streakDays: d.streakDays,
+    hasSettings: d.dailyGoal !== undefined || d.autoAdvanceOnCorrect !== undefined,
   };
 }
-
-// 导出所有存储 API
-const storageService = {
-  getData,
-  getField,
-  setField,
-  getWrongQuestions,
-  addWrongQuestion,
-  removeWrongQuestion,
-  getFavorites,
-  toggleFavorite,
-  getExamHistory,
-  saveExamRecord,
-  recordDailyAnswer,
-  saveAnswerRecord,
-  getAnswerRecords,
-  clearAllData,
-  exportData,
-  downloadData,
-  importData,
-  getDataSummary,
-};
-
-export default storageService;

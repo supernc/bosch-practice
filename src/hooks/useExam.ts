@@ -1,52 +1,100 @@
-import { useState, useCallback, useEffect } from 'react';
-import { Question, ExamRecord, ExamState } from '../types';
-import { generateExam, submitExam, isAnswerCorrect } from '../services/examService';
-import { addWrongQuestion, removeWrongQuestion, recordDailyAnswer, saveAnswerRecord } from '../services/storage';
+import { tabStore } from '../services/browserStore';
+import { useState, useCallback, useRef } from 'react';
+import { ExamRecord, ExamState } from '../types';
+import { generateExam, submitExam } from '../services/examService';
+import { EXAM_QUESTION_COUNT, EXAM_DURATION_SECONDS } from '../data/exam';
+import { getAllQuestions } from '../data';
+import { getExamHistory } from '../services/storage';
 
-const EXAM_STATE_KEY = 'tccp-exam-state';
-const EXAM_TIME = 120 * 60; // 120分钟 = 7200秒
+const EXAM_STATE_KEY = 'bosch-exam-state';
+const idleState = (): ExamState => ({
+  status: 'idle',
+  questions: [],
+  currentIndex: 0,
+  answers: {},
+  markedQuestions: new Set(),
+  startTime: null,
+});
 
-export default function useExam() {
-  const [state, setState] = useState<ExamState>({
-    status: 'idle',
-    questions: [],
-    currentIndex: 0,
-    answers: {},
-    markedQuestions: new Set(),
-    startTime: null,
-    remainingTime: EXAM_TIME,
-  });
-
-  const [examResult, setExamResult] = useState<ExamRecord | null>(null);
-
-  // 尝试恢复考试状态
-  useEffect(() => {
-    const saved = sessionStorage.getItem(EXAM_STATE_KEY);
+function restoreExam(): ExamState {
+  try {
+    const saved = tabStore.getItem(EXAM_STATE_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
-      // 恢复 Set 类型
-      parsed.markedQuestions = new Set(parsed.markedQuestions || []);
-      // 计算剩余时间
-      if (parsed.startTime) {
-        const elapsed = Math.floor((Date.now() - parsed.startTime) / 1000);
-        parsed.remainingTime = Math.max(EXAM_TIME - elapsed, 0);
+      if (
+        parsed.status === 'ongoing' &&
+        Array.isArray(parsed.questions) &&
+        parsed.questions.length > 0 &&
+        parsed.questions.length <= EXAM_QUESTION_COUNT &&
+        Number.isFinite(parsed.startTime) &&
+        Number.isInteger(parsed.currentIndex) &&
+        parsed.currentIndex >= 0 &&
+        parsed.currentIndex < parsed.questions.length &&
+        parsed.answers &&
+        Array.isArray(parsed.markedQuestions)
+      ) {
+        const byId = new Map(getAllQuestions().map((q) => [q.id, q]));
+        const ids: string[] = parsed.questions.map((q: { id: string } | string) =>
+          typeof q === 'string' ? q : q.id,
+        );
+        if (
+          new Set(ids).size !== ids.length ||
+          ids.some((id) => !byId.has(id)) ||
+          parsed.startTime <= 0 ||
+          parsed.startTime > Date.now() ||
+          getExamHistory().some((r) => r.startTime === parsed.startTime)
+        )
+          return idleState();
+        const questions = ids.map((id) => byId.get(id)!);
+        const answers: Record<string, string[]> = {};
+        for (const q of questions) {
+          const a = parsed.answers[q.id];
+          if (
+            Array.isArray(a) &&
+            a.every((k) => q.options.some((o) => o.label === k)) &&
+            (q.type !== 'single' || a.length === 1)
+          ) {
+            answers[q.id] = [...new Set<string>(a)];
+          }
+        }
+        const marked = parsed.markedQuestions.filter(
+          (n: number) => Number.isInteger(n) && n >= 0 && n < questions.length,
+        );
+        return {
+          status: 'ongoing',
+          startTime: parsed.startTime,
+          currentIndex: parsed.currentIndex,
+          questions,
+          answers,
+          markedQuestions: new Set(marked),
+        };
       }
-      setState(parsed);
     }
-  }, []);
+  } catch {
+    // An unusable session does not prevent starting a new exam.
+  }
+  return idleState();
+}
+
+export default function useExam() {
+  const [state, setState] = useState(restoreExam);
+  const [examResult, setExamResult] = useState<ExamRecord | null>(null);
+  const submitted = useRef(false);
 
   // 保存考试状态到 sessionStorage
   const saveState = useCallback((newState: ExamState) => {
     const toSave = {
       ...newState,
+      questions: newState.questions.map((q) => q.id),
       markedQuestions: Array.from(newState.markedQuestions),
     };
-    sessionStorage.setItem(EXAM_STATE_KEY, JSON.stringify(toSave));
+    tabStore.setItem(EXAM_STATE_KEY, JSON.stringify(toSave));
   }, []);
 
   // 开始考试
   const startExam = useCallback(() => {
     const questions = generateExam();
+    if (!questions.length) return;
     const newState: ExamState = {
       status: 'ongoing',
       questions,
@@ -54,28 +102,33 @@ export default function useExam() {
       answers: {},
       markedQuestions: new Set(),
       startTime: Date.now(),
-      remainingTime: EXAM_TIME,
     };
+    submitted.current = false;
     setState(newState);
     saveState(newState);
     setExamResult(null);
   }, [saveState]);
 
   // 作答
-  const answerQuestion = useCallback((questionId: string, answer: string[]) => {
-    setState(prev => {
-      const newState = {
-        ...prev,
-        answers: { ...prev.answers, [questionId]: answer },
-      };
-      saveState(newState);
-      return newState;
-    });
-  }, [saveState]);
+  const answerQuestion = useCallback(
+    (questionId: string, answer: string[]) => {
+      if (submitted.current) return;
+      setState((prev) => {
+        if (!prev.startTime || Date.now() >= prev.startTime + EXAM_DURATION_SECONDS * 1000) return prev;
+        const newState = {
+          ...prev,
+          answers: { ...prev.answers, [questionId]: answer },
+        };
+        saveState(newState);
+        return newState;
+      });
+    },
+    [saveState],
+  );
 
   // 标记题目
   const toggleMark = useCallback(() => {
-    setState(prev => {
+    setState((prev) => {
       const newMarked = new Set(prev.markedQuestions);
       if (newMarked.has(prev.currentIndex)) {
         newMarked.delete(prev.currentIndex);
@@ -89,16 +142,19 @@ export default function useExam() {
   }, [saveState]);
 
   // 导航
-  const goToQuestion = useCallback((index: number) => {
-    setState(prev => {
-      const newState = { ...prev, currentIndex: index };
-      saveState(newState);
-      return newState;
-    });
-  }, [saveState]);
+  const goToQuestion = useCallback(
+    (index: number) => {
+      setState((prev) => {
+        const newState = { ...prev, currentIndex: index };
+        saveState(newState);
+        return newState;
+      });
+    },
+    [saveState],
+  );
 
   const goNext = useCallback(() => {
-    setState(prev => {
+    setState((prev) => {
       if (prev.currentIndex >= prev.questions.length - 1) return prev;
       const newState = { ...prev, currentIndex: prev.currentIndex + 1 };
       saveState(newState);
@@ -107,7 +163,7 @@ export default function useExam() {
   }, [saveState]);
 
   const goPrev = useCallback(() => {
-    setState(prev => {
+    setState((prev) => {
       if (prev.currentIndex <= 0) return prev;
       const newState = { ...prev, currentIndex: prev.currentIndex - 1 };
       saveState(newState);
@@ -117,35 +173,13 @@ export default function useExam() {
 
   // 交卷
   const submitExamAction = useCallback(() => {
-    if (!state.startTime) return;
-
+    if (!state.startTime || state.status !== 'ongoing' || submitted.current) return;
     const record = submitExam(state.questions, state.answers, state.startTime);
+    submitted.current = true;
     setExamResult(record);
 
-    // 记录每题的结果
-    state.questions.forEach(q => {
-      const userAns = state.answers[q.id] || [];
-      const correct = isAnswerCorrect(userAns, q.answer, q.type);
-
-      saveAnswerRecord({
-        questionId: q.id,
-        userAnswer: userAns,
-        isCorrect: correct,
-        timestamp: Date.now(),
-        mode: 'exam',
-      });
-
-      recordDailyAnswer(correct);
-
-      if (correct) {
-        removeWrongQuestion(q.id);
-      } else {
-        addWrongQuestion(q.id);
-      }
-    });
-
-    setState(prev => ({ ...prev, status: 'submitted' }));
-    sessionStorage.removeItem(EXAM_STATE_KEY);
+    setState((prev) => ({ ...prev, status: 'submitted' }));
+    tabStore.removeItem(EXAM_STATE_KEY);
   }, [state]);
 
   // 重新考试
@@ -156,7 +190,7 @@ export default function useExam() {
   // 当前题目
   const currentQuestion = state.questions[state.currentIndex];
   const answeredCount = Object.keys(state.answers).filter(
-    id => state.answers[id] && state.answers[id].length > 0
+    (id) => state.answers[id] && state.answers[id].length > 0,
   ).length;
 
   return {

@@ -3,17 +3,17 @@ import { getAllQuestions } from '../data';
 
 // 按章节获取题目
 export function getQuestionsByChapter(chapter: number): Question[] {
-  return getAllQuestions().filter(q => q.chapter === chapter);
+  return getAllQuestions().filter((q) => q.chapter === chapter);
 }
 
 // 按子章节获取题目
 export function getQuestionsBySubChapter(subChapter: string): Question[] {
-  return getAllQuestions().filter(q => q.subChapter === subChapter);
+  return getAllQuestions().filter((q) => q.subChapter === subChapter);
 }
 
 // 按题型获取题目
 export function getQuestionsByType(type: 'single' | 'multiple'): Question[] {
-  return getAllQuestions().filter(q => q.type === type);
+  return getAllQuestions().filter((q) => q.type === type);
 }
 
 // Fisher-Yates 洗牌算法
@@ -30,18 +30,18 @@ function shuffleArray<T>(array: T[]): T[] {
 export function getRandomQuestions(
   count: number,
   type?: 'single' | 'multiple' | 'mixed',
-  excludeIds?: Set<string>
+  excludeIds?: Set<string>,
 ): Question[] {
   let pool = getAllQuestions();
 
   if (type === 'single') {
-    pool = pool.filter(q => q.type === 'single');
+    pool = pool.filter((q) => q.type === 'single');
   } else if (type === 'multiple') {
-    pool = pool.filter(q => q.type === 'multiple');
+    pool = pool.filter((q) => q.type === 'multiple');
   }
 
   if (excludeIds && excludeIds.size > 0) {
-    pool = pool.filter(q => !excludeIds.has(q.id));
+    pool = pool.filter((q) => !excludeIds.has(q.id));
   }
 
   const shuffled = shuffleArray(pool);
@@ -49,16 +49,13 @@ export function getRandomQuestions(
 }
 
 // 计算指定来源 + 题型下可抽取的题目总数（用于「全部」选项）
-export function getAvailableCount(
-  ids: string[] | null,
-  type?: 'single' | 'multiple' | 'mixed'
-): number {
+export function getAvailableCount(ids: string[] | null, type?: 'single' | 'multiple' | 'mixed'): number {
   let pool = ids ? getQuestionsByIds(ids) : getAllQuestions();
 
   if (type === 'single') {
-    pool = pool.filter(q => q.type === 'single');
+    pool = pool.filter((q) => q.type === 'single');
   } else if (type === 'multiple') {
-    pool = pool.filter(q => q.type === 'multiple');
+    pool = pool.filter((q) => q.type === 'multiple');
   }
 
   return pool.length;
@@ -68,14 +65,14 @@ export function getAvailableCount(
 export function getRandomQuestionsFromIds(
   ids: string[],
   count: number,
-  type?: 'single' | 'multiple' | 'mixed'
+  type?: 'single' | 'multiple' | 'mixed',
 ): Question[] {
   let pool = getQuestionsByIds(ids);
 
   if (type === 'single') {
-    pool = pool.filter(q => q.type === 'single');
+    pool = pool.filter((q) => q.type === 'single');
   } else if (type === 'multiple') {
-    pool = pool.filter(q => q.type === 'multiple');
+    pool = pool.filter((q) => q.type === 'multiple');
   }
 
   const shuffled = shuffleArray(pool);
@@ -101,30 +98,48 @@ export function getExamQuestions(): Question[] {
 
   for (const [chapter, dist] of Object.entries(chapterDistribution)) {
     const chapterNum = Number(chapter);
-    const chapterQuestions = all.filter(q => q.chapter === chapterNum);
-    const singles = shuffleArray(chapterQuestions.filter(q => q.type === 'single'));
-    const multiples = shuffleArray(chapterQuestions.filter(q => q.type === 'multiple'));
+    const chapterQuestions = all.filter((q) => q.chapter === chapterNum);
+    const singles = shuffleArray(chapterQuestions.filter((q) => q.type === 'single'));
+    const multiples = shuffleArray(chapterQuestions.filter((q) => q.type === 'multiple'));
 
     examQuestions.push(...singles.slice(0, dist.single));
     examQuestions.push(...multiples.slice(0, dist.multiple));
   }
 
+  // A hidden item can leave a chapter short. Prefer the same type elsewhere, never draw a hidden ID.
+  const used = new Set(examQuestions.map((q) => q.id));
+  for (const [type, quota] of [
+    ['single', 56],
+    ['multiple', 11],
+  ] as const) {
+    const need = quota - examQuestions.filter((q) => q.type === type).length;
+    const extras = shuffleArray(all.filter((q) => q.type === type && !used.has(q.id))).slice(0, need);
+    for (const item of extras) {
+      used.add(item.id);
+      examQuestions.push(item);
+    }
+  }
+  if (examQuestions.length < 67)
+    examQuestions.push(
+      ...shuffleArray(all.filter((q) => !used.has(q.id))).slice(0, 67 - examQuestions.length),
+    );
+
   // 最终打乱顺序，但保持单选在前、多选在后
-  const finalSingles = shuffleArray(examQuestions.filter(q => q.type === 'single'));
-  const finalMultiples = shuffleArray(examQuestions.filter(q => q.type === 'multiple'));
+  const finalSingles = shuffleArray(examQuestions.filter((q) => q.type === 'single'));
+  const finalMultiples = shuffleArray(examQuestions.filter((q) => q.type === 'multiple'));
 
   return [...finalSingles, ...finalMultiples];
 }
 
 // 根据 ID 获取题目
 export function getQuestionById(id: string): Question | undefined {
-  return getAllQuestions().find(q => q.id === id);
+  return getAllQuestions().find((q) => q.id === id);
 }
 
 // 根据 ID 列表获取题目
 export function getQuestionsByIds(ids: string[]): Question[] {
   const idSet = new Set(ids);
-  return getAllQuestions().filter(q => idSet.has(q.id));
+  return getAllQuestions().filter((q) => idSet.has(q.id));
 }
 
 // 获取题库总数
@@ -135,7 +150,7 @@ export function getTotalCount(): number {
 // 获取各章节题目数
 export function getChapterCounts(): Record<number, number> {
   const counts: Record<number, number> = {};
-  getAllQuestions().forEach(q => {
+  getAllQuestions().forEach((q) => {
     counts[q.chapter] = (counts[q.chapter] || 0) + 1;
   });
   return counts;

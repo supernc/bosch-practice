@@ -3,7 +3,7 @@
 
 用法：python3 scripts/build_scenario_questions.py
 
-1. 读取 scripts/scenario/ch1..ch7.py 中的 QUESTIONS，生成 src/data/questions/scenario.json
+1. 从分章题源生成（第 4 章使用 scripts/embodied.txt，其余使用 scripts/scenario/ch*.py） src/data/questions/scenario.json
    - id 规则：s{chapter}{序号:02d}，如 s101、s240
    - 选项顺序按固定种子打散，并在单选题间轮转正确答案位置，保证 A/B/C/D 分布均衡
 2. 对旧的 chapter1-7.json 做一次性选项重排（原答案几乎全是 A），同样均衡分布
@@ -63,6 +63,13 @@ def arrange(correct, wrong, rng, target_pos=None):
 def build_scenario():
     out = []
     for ch in range(1, 8):
+        if ch == 4:
+            from ch4 import generate, write
+            base, fourth, labs = generate()
+            write(QDIR / "chapter4.json", base)
+            write(QDIR / "practical.json", labs)
+            out.extend(fourth)
+            continue
         qs = load(ch)
         rng = random.Random(20261009 + ch)
         positions = balanced_positions(rng, 80)

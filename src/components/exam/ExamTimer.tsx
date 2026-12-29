@@ -2,34 +2,22 @@ import { useEffect, useState } from 'react';
 import { Clock, AlertTriangle } from 'lucide-react';
 
 interface ExamTimerProps {
-  remainingSeconds: number;
+  deadline: number;
   onTimeUp: () => void;
 }
 
-export default function ExamTimer({ remainingSeconds, onTimeUp }: ExamTimerProps) {
-  const [seconds, setSeconds] = useState(remainingSeconds);
+export default function ExamTimer({ deadline, onTimeUp }: ExamTimerProps) {
+  const [now, setNow] = useState(Date.now);
+  const seconds = Math.max(0, Math.ceil((deadline - now) / 1000));
 
   useEffect(() => {
-    setSeconds(remainingSeconds);
-  }, [remainingSeconds]);
-
-  useEffect(() => {
-    if (seconds <= 0) {
-      onTimeUp();
-      return;
-    }
-    const timer = setInterval(() => {
-      setSeconds(prev => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          onTimeUp();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (seconds === 0) onTimeUp();
+  }, [seconds, onTimeUp]);
 
   const hours = Math.floor(seconds / 3600);
   const mins = Math.floor((seconds % 3600) / 60);
@@ -46,8 +34,8 @@ export default function ExamTimer({ remainingSeconds, onTimeUp }: ExamTimerProps
         isCritical
           ? 'bg-danger/15 border-danger/30 animate-pulse'
           : isWarning
-          ? 'bg-warning/10 border-warning/20'
-          : 'bg-bg-card border-white/10'
+            ? 'bg-warning/10 border-warning/20'
+            : 'bg-bg-card border-white/10'
       }`}
     >
       {isCritical ? (
@@ -56,11 +44,13 @@ export default function ExamTimer({ remainingSeconds, onTimeUp }: ExamTimerProps
         <Clock size={18} className={isWarning ? 'text-warning' : 'text-primary-light'} />
       )}
       <span
+        aria-label="剩余时间"
         className={`text-xl font-mono font-bold tracking-wider ${
           isCritical ? 'text-danger' : isWarning ? 'text-warning' : 'text-text-primary'
         }`}
       >
-        {hours > 0 ? `${formatNum(hours)}:` : ''}{formatNum(mins)}:{formatNum(secs)}
+        {hours > 0 ? `${formatNum(hours)}:` : ''}
+        {formatNum(mins)}:{formatNum(secs)}
       </span>
     </div>
   );

@@ -1,3 +1,4 @@
+import {tabStore} from '../../services/browserStore';
 import { useState, useEffect, KeyboardEvent } from 'react'
 
 // 简单密码验证门禁（防君子不防小人）
@@ -13,14 +14,14 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
 
   useEffect(() => {
     // 检查 sessionStorage 中是否已验证通过
-    if (sessionStorage.getItem(AUTH_KEY) === 'true') {
+    if (tabStore.getItem(AUTH_KEY) === 'true') {
       setAuthenticated(true)
     }
   }, [])
 
   const handleSubmit = () => {
     if (password === ACCESS_PASSWORD) {
-      sessionStorage.setItem(AUTH_KEY, 'true')
+      tabStore.setItem(AUTH_KEY, 'true')
       setAuthenticated(true)
       setError(false)
     } else {
@@ -57,6 +58,7 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
         <div className="password-input-wrapper">
           <input
             type="password"
+            aria-label="访问密码" autoComplete="current-password"
             value={password}
             onChange={(e) => {
               setPassword(e.target.value)
@@ -70,7 +72,7 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
         </div>
 
         {error && (
-          <p className="password-error">密码错误，请重试</p>
+          <p role="alert" className="password-error">密码错误，请重试</p>
         )}
 
         <button onClick={handleSubmit} className="password-btn">
@@ -128,7 +130,7 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
 
         .password-subtitle {
           font-size: 14px;
-          color: #8B949E;
+          color: #b8c7da;
           margin-bottom: 32px;
         }
 
@@ -154,16 +156,16 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
         }
 
         .password-input.input-error {
-          border-color: #F85149;
+          border-color: #ff9797;
           box-shadow: 0 0 0 3px rgba(248, 81, 73, 0.15);
         }
 
         .password-input::placeholder {
-          color: rgba(139, 148, 158, 0.5);
+          color: #a5b6cc;
         }
 
         .password-error {
-          color: #F85149;
+          color: #ff9797;
           font-size: 13px;
           margin-bottom: 16px;
           animation: fadeIn 0.3s ease;
@@ -177,7 +179,7 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
         .password-btn {
           width: 100%;
           padding: 14px;
-          background: linear-gradient(135deg, #006EFF 0%, #0052D9 100%);
+          background: #195fc7;
           border: none;
           border-radius: 10px;
           color: white;
@@ -188,7 +190,7 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
         }
 
         .password-btn:hover {
-          background: linear-gradient(135deg, #1A7FFF 0%, #006EFF 100%);
+          background: #1552af;
           box-shadow: 0 4px 15px rgba(0, 110, 255, 0.3);
           transform: translateY(-1px);
         }
@@ -200,7 +202,7 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
         .password-hint {
           margin-top: 24px;
           font-size: 12px;
-          color: rgba(139, 148, 158, 0.6);
+          color: #b8c7da;
         }
 
         @media (max-width: 480px) {

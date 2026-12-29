@@ -41,7 +41,7 @@ export default function DataManagePage() {
     setDeletedIds(getDeletedQuestions());
   }, []);
 
-  const deletedQuestions = getRawQuestions().filter(q => deletedIds.has(q.id));
+  const deletedQuestions = getRawQuestions().filter((q) => deletedIds.has(q.id));
 
   const handleRestore = (id: string) => {
     restoreQuestion(id);
@@ -60,7 +60,7 @@ export default function DataManagePage() {
 
   // 导入文件处理
   const processFile = (file: File) => {
-    if (!file.name.endsWith('.json')) {
+    if (!file.name.toLowerCase().endsWith('.json')) {
       setImportResult({ success: false, message: '请选择 .json 格式的文件' });
       return;
     }
@@ -120,8 +120,16 @@ export default function DataManagePage() {
     setImportResult({ success: true, message: '所有数据已清空' });
   };
 
-  const hasData = summary.answerRecords > 0 || summary.wrongQuestions > 0 ||
-                  summary.favorites > 0 || summary.examHistory > 0 || deletedIds.size > 0;
+  const hasData =
+    summary.answerRecords > 0 ||
+    summary.wrongQuestions > 0 ||
+    summary.favorites > 0 ||
+    summary.examHistory > 0 ||
+    deletedIds.size > 0 ||
+    summary.notes > 0 ||
+    summary.unitNotes > 0 ||
+    summary.completedUnits > 0 ||
+    summary.hasSettings;
 
   return (
     <div className="space-y-6 animate-fade-in max-w-4xl">
@@ -132,7 +140,7 @@ export default function DataManagePage() {
           数据管理
         </h2>
         <p className="text-sm text-text-secondary mt-1">
-          导出/导入学习数据，在不同设备间同步进度
+          独立保存本站记录，可导出并合并旧版博世备份。题序与未交卷的自测仅保存在本机。
         </p>
       </div>
 
@@ -171,6 +179,9 @@ export default function DataManagePage() {
         </div>
       </div>
 
+      <p className="text-sm text-text-secondary">
+        已学 {summary.completedUnits} 个单元 · {summary.unitNotes} 份单元笔记 · {summary.notes} 条题目备注
+      </p>
       {/* 操作区 */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* 导出 */}
@@ -180,7 +191,7 @@ export default function DataManagePage() {
             导出数据
           </h3>
           <p className="text-xs text-text-secondary mb-4">
-            将所有学习数据（答题记录、错题、收藏、考试历史、统计）导出为 JSON 文件
+            答题、备注、隐藏题目、单元学习与自测记录均包含在备份中。
           </p>
           <button
             onClick={handleExport}
@@ -190,9 +201,7 @@ export default function DataManagePage() {
             <Download size={18} />
             导出为 JSON 文件
           </button>
-          {!hasData && (
-            <p className="text-xs text-text-secondary mt-2 text-center">暂无数据可导出</p>
-          )}
+          {!hasData && <p className="text-xs text-text-secondary mt-2 text-center">暂无数据可导出</p>}
         </div>
 
         {/* 导入 */}
@@ -202,14 +211,15 @@ export default function DataManagePage() {
             导入数据
           </h3>
           <p className="text-xs text-text-secondary mb-4">
-            从其他设备导出的 JSON 文件导入，自动去重合并（不会覆盖已有数据）
+            从其他设备导出的 JSON 文件导入，按题号去重合并，同题备注优先保留本机版本。隐藏列表也会合并。
           </p>
-          <div
+          <button
+            type="button"
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
             onClick={handleImport}
-            className={`w-full py-6 px-4 rounded-lg border-2 border-dashed transition-all duration-200 flex flex-col items-center justify-center gap-2 cursor-pointer ${
+            className={`w-full py-4 px-4 rounded-md border border-dashed transition-all duration-200 flex flex-col items-center justify-center gap-2 cursor-pointer ${
               isDragging
                 ? 'border-primary bg-primary/10'
                 : 'border-white/10 hover:border-primary/50 hover:bg-white/[0.02]'
@@ -219,7 +229,7 @@ export default function DataManagePage() {
             <span className="text-sm text-text-secondary">
               {isDragging ? '释放文件即可导入' : '点击选择或拖拽 JSON 文件'}
             </span>
-          </div>
+          </button>
           <input
             ref={fileInputRef}
             type="file"
@@ -267,12 +277,12 @@ export default function DataManagePage() {
         </div>
       )}
 
-      {/* 已删除题目 */}
+      {/* 已隐藏题目 */}
       <div className="card-glow rounded-xl bg-bg-secondary p-5">
         <div className="flex items-center justify-between mb-2">
           <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
             <Trash2 size={16} className="text-danger" />
-            已删除题目
+            已隐藏题目
             <span className="text-xs font-normal text-text-secondary">（{deletedQuestions.length} 道）</span>
           </h3>
           {deletedQuestions.length > 0 && (
@@ -286,19 +296,21 @@ export default function DataManagePage() {
           )}
         </div>
         <p className="text-xs text-text-secondary mb-3">
-          在题卡右上角点击「删除」的题目会从练习、随机、模拟考试中隐藏。删除记录保存在本机浏览器，并会随「导出数据」一起备份。
+          题卡上隐藏的题目不再参与练习与自测。恢复后可重新练习，原有答题历史与备注保留。
         </p>
         {deletedQuestions.length === 0 ? (
-          <p className="text-xs text-text-muted text-center py-4">暂无已删除的题目</p>
+          <p className="text-xs text-text-muted text-center py-4">暂无已隐藏的题目</p>
         ) : (
           <div className="max-h-80 overflow-y-auto space-y-1.5 pr-1">
-            {deletedQuestions.map(q => (
+            {deletedQuestions.map((q) => (
               <div key={q.id} className="flex items-center gap-3 bg-white/[0.03] rounded-lg px-3 py-2">
-                <span className="text-[10px] text-text-muted w-10 flex-shrink-0">{q.id}</span>
-                <span className="text-[10px] text-primary-light flex-shrink-0">
-                  {chapters.find(c => c.id === q.chapter)?.name ?? `Ch${q.chapter}`}
+                <span className="text-xs text-text-muted w-10 flex-shrink-0">{q.id}</span>
+                <span className="text-xs text-primary-light flex-shrink-0">
+                  {chapters.find((c) => c.id === q.chapter)?.name ?? `Ch${q.chapter}`}
                 </span>
-                <span className="text-xs text-text-primary truncate flex-1" title={q.stem}>{q.stem}</span>
+                <span className="text-xs text-text-primary truncate flex-1" title={q.stem}>
+                  {q.stem}
+                </span>
                 <button
                   onClick={() => handleRestore(q.id)}
                   className="text-xs text-primary-light hover:underline flex-shrink-0 cursor-pointer"
@@ -317,9 +329,7 @@ export default function DataManagePage() {
           <AlertTriangle size={16} />
           危险操作
         </h3>
-        <p className="text-xs text-text-secondary mb-4">
-          清空所有学习数据，此操作不可恢复。建议先导出备份。
-        </p>
+        <p className="text-xs text-text-secondary mb-4">清空所有学习数据，此操作不可恢复。建议先导出备份。</p>
         {!showClearConfirm ? (
           <button
             onClick={() => setShowClearConfirm(true)}
@@ -334,7 +344,7 @@ export default function DataManagePage() {
             <span className="text-sm text-danger font-medium">确定要清空所有数据吗？</span>
             <button
               onClick={handleClear}
-              className="py-2 px-4 rounded-lg text-sm font-medium bg-danger text-white hover:bg-danger/80 transition-colors cursor-pointer"
+              className="py-2 px-4 rounded-lg text-sm font-medium bg-danger text-bg-primary hover:bg-danger/80 transition-colors cursor-pointer"
             >
               确认清空
             </button>
@@ -355,10 +365,22 @@ export default function DataManagePage() {
           使用说明
         </h3>
         <div className="space-y-2 text-xs text-text-secondary leading-relaxed">
-          <p>📱 <strong className="text-text-primary">跨设备同步</strong>：在电脑 A「导出」→ 传输 JSON 文件 → 在电脑 B「导入」</p>
-          <p>🔄 <strong className="text-text-primary">智能合并</strong>：导入时自动去重，不会覆盖已有数据，可放心多次导入</p>
-          <p>📊 <strong className="text-text-primary">去重规则</strong>：答题记录按题目+时间戳去重，错题/收藏按题目ID去重，考试按考试ID去重</p>
-          <p>💾 <strong className="text-text-primary">数据安全</strong>：建议定期导出备份，清除浏览器缓存会丢失所有本地数据</p>
+          <p>
+            📱 <strong className="text-text-primary">跨设备同步</strong>：在电脑 A「导出」→ 传输 JSON 文件 →
+            在电脑 B「导入」
+          </p>
+          <p>
+            🔄 <strong className="text-text-primary">智能合并</strong>
+            ：导入时自动去重，不会覆盖已有数据，可放心多次导入
+          </p>
+          <p>
+            📊 <strong className="text-text-primary">去重规则</strong>
+            ：答题记录按题目+时间戳去重，错题/收藏按题目ID去重，考试按考试ID去重
+          </p>
+          <p>
+            💾 <strong className="text-text-primary">数据安全</strong>
+            ：建议定期导出备份，清除浏览器缓存会丢失所有本地数据
+          </p>
         </div>
       </div>
     </div>
@@ -372,18 +394,24 @@ function DataStatItem({ icon, label, value }: { icon: React.ReactNode; label: st
       {icon}
       <div>
         <p className="text-lg font-bold text-text-primary">{value}</p>
-        <p className="text-[10px] text-text-secondary">{label}</p>
+        <p className="text-xs text-text-secondary">{label}</p>
       </div>
     </div>
   );
 }
 
 // 合并统计项
-function MergeStat({ label, stat }: { label: string; stat: { before: number; imported: number; after: number } }) {
+function MergeStat({
+  label,
+  stat,
+}: {
+  label: string;
+  stat: { before: number; imported: number; after: number };
+}) {
   const added = stat.after - stat.before;
   return (
     <div className="bg-white/[0.03] rounded-lg px-3 py-2">
-      <p className="text-[10px] text-text-secondary">{label}</p>
+      <p className="text-xs text-text-secondary">{label}</p>
       <p className="text-sm text-text-primary font-medium">
         {stat.before} → {stat.after}
         {added > 0 && <span className="text-success ml-1 text-xs">+{added}</span>}

@@ -43,6 +43,7 @@ export const chapters: ChapterInfo[] = [
     wikiUrl: '',
     subChapters: [
       { id: 'ch4-embodied', name: '概念基础', wikiUrl: '' },
+      { id: 'lab4-embodied', name: '实操验证', wikiUrl: '' },
       { id: 'sc4-embodied', name: '业务场景题（腾讯智慧出行产品）', wikiUrl: '' },
     ],
   },
